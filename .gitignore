@@ -5,3 +5,8 @@ node_modules
 /generated/prisma
 /dist
 /coverage
+check-db.js
+delete-cat.js
+notes.txt
+scratch/
+

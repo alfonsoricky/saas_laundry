@@ -2,7 +2,8 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
@@ -10,7 +11,286 @@ datasource db {
 }
 
 model User {
-  id    Int     @id @default(autoincrement())
-  email String  @unique
-  name  String?
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String   // Added password field for auth
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships      OrganizationMember[]
+  customerProfiles Customer[]
+}
+
+model Organization {
+  id        Int      @id @default(autoincrement())
+  name      String
+  slug      String   @unique // Useful for subdomains or URLs e.g. laundry-wangi
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  members           OrganizationMember[]
+  serviceCategories ServiceCategory[]
+  serviceItems      ServiceItem[]
+  subscriptions     Subscription[]
+  customers         Customer[]
+  orders            Order[]
+  customerInvoices  CustomerInvoice[]
+}
+
+model Role {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique // e.g. SUPER_ADMIN, OWNER, CASHIER
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  permissions RolePermission[]
+  members     OrganizationMember[]
+}
+
+model Permission {
+  id          Int      @id @default(autoincrement())
+  action      String   // e.g. create, read, update, delete
+  resource    String   // e.g. transaction, user, organization
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roles       RolePermission[]
+
+  @@unique([action, resource])
+}
+
+model RolePermission {
+  roleId       Int
+  permissionId Int
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+model OrganizationMember {
+  id             Int      @id @default(autoincrement())
+  userId         Int
+  organizationId Int
+  roleId         Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  role         Role         @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, organizationId]) // A user can only have one membership per organization (which defines their role)
+}
+
+// --- PHASE 2: Master Data & System Config ---
+
+model Province {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cities    City[]
+}
+
+model City {
+  id         Int      @id @default(autoincrement())
+  name       String
+  provinceId Int
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  province   Province @relation(fields: [provinceId], references: [id], onDelete: Cascade)
+}
+
+model ServiceCategory {
+  id             Int      @id @default(autoincrement())
+  organizationId Int
+  name           String   
+  description    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  services       ServiceItem[]
+
+  @@unique([organizationId, name])
+}
+
+enum ServiceUnitType {
+  KG
+  SET
+  PCS
+  LOAD
+  M
+}
+
+model ServiceItem {
+  id                 Int      @id @default(autoincrement())
+  organizationId     Int
+  categoryId         Int
+  name               String   
+  price              Decimal  @db.Decimal(10, 2)
+  unitType           ServiceUnitType 
+  estimatedDays      Int?     
+  estimatedHours     Int?     
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  organization       Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  category           ServiceCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems         OrderItem[]
+}
+
+model SystemConfig {
+  key         String   @id
+  value       String   // stored as JSON string
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// --- PHASE 3: SAAS Platform (Billing & Subscription) ---
+
+model Feature {
+  id          Int      @id @default(autoincrement())
+  code        String   @unique 
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  packages    PackageFeature[]
+}
+
+model Package {
+  id           Int      @id @default(autoincrement())
+  name         String   @unique
+  price        Decimal  @db.Decimal(10, 2)
+  billingCycle String   
+  description  String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  features     PackageFeature[]
+  subscriptions Subscription[]
+}
+
+model PackageFeature {
+  packageId Int
+  featureId Int
+
+  package   Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  feature   Feature @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@id([packageId, featureId])
+}
+
+model Subscription {
+  id              Int      @id @default(autoincrement())
+  organizationId  Int
+  packageId       Int
+  status          String   
+  startDate       DateTime
+  endDate         DateTime
+  nextBillingDate DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  package         Package      @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  invoices        BillingInvoice[]
+}
+
+model BillingInvoice {
+  id             Int      @id @default(autoincrement())
+  subscriptionId Int
+  amount         Decimal  @db.Decimal(10, 2)
+  status         String   
+  dueDate        DateTime
+  paidAt         DateTime?
+  paymentMethod  String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+}
+
+// --- PHASE 4: Operational Laundry & Customers ---
+
+enum CustomerType {
+  B2C
+  B2B
+}
+
+model Customer {
+  id             Int      @id @default(autoincrement())
+  organizationId Int
+  userId         Int?     
+  name           String
+  phone          String?
+  address        String?
+  type           CustomerType @default(B2C)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  orders         Order[]
+  invoices       CustomerInvoice[]
+}
+
+model Order {
+  id             Int      @id @default(autoincrement())
+  invoiceNumber  String   @unique 
+  organizationId Int
+  customerId     Int
+  totalAmount    Decimal  @db.Decimal(10, 2)
+  paymentStatus     String   
+  orderStatus       String   
+  customerInvoiceId Int?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  customerInvoice CustomerInvoice? @relation(fields: [customerInvoiceId], references: [id], onDelete: SetNull)
+  items          OrderItem[]
+}
+
+model OrderItem {
+  id            Int      @id @default(autoincrement())
+  orderId       Int
+  serviceItemId Int
+  quantity      Int
+  price         Decimal  @db.Decimal(10, 2) 
+  subtotal      Decimal  @db.Decimal(10, 2)
+  itemStatus    String   @default("PENDING") // PENDING, SPOTTING, SELESAI, REJECTED
+  note          String?
+
+  order         Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  serviceItem   ServiceItem @relation(fields: [serviceItemId], references: [id], onDelete: Restrict)
+}
+
+// --- PHASE 5: B2B Invoicing ---
+model CustomerInvoice {
+  id             Int      @id @default(autoincrement())
+  invoiceNumber  String   @unique // e.g. REC-202606-HOTELA
+  organizationId Int
+  customerId     Int
+  totalAmount    Decimal  @db.Decimal(10, 2)
+  status         String   // UNPAID, PAID
+  periodMonth    Int
+  periodYear     Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer       Customer     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  orders         Order[]
 }
